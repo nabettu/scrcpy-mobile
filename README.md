@@ -68,7 +68,10 @@ The PIN never goes through ADB: Android's adbd writes the command line of every
 `adb shell <command>` to logcat, so the digits travel as scrcpy text events over
 its control socket instead. The PIN is not saved or copied to the clipboard. This
 requires an already authorized ADB connection and a running mirroring session. It
-does not remove capture protection or support pattern/password locks.
+does not remove capture protection or support pattern/password locks. It is refused
+for sessions started with raw key events, a UHID/AOA keyboard, another display,
+verbose logging, no control or the camera, where the digits would be dropped, land
+elsewhere or be logged.
 
 #### VNC Mode: 
 

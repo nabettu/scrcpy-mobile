@@ -251,11 +251,13 @@ void adb_connect_status_updated(const char *serial, const char *status)
             if (callback) { callback(nil, -1); }
             return;
         }
-        // The keypad animates in; look a few times before giving up.
+        // The keypad animates in; look a few times before giving up. A failed probe
+        // is an ADB problem, not "no keypad".
         for (int attempt = 0; attempt < 4; attempt++) {
-            NSString *dump = [self executeADBCommandUnderlying:probe returnCode:&code logCommand:NO];
-            if (code == 0 && ScrcpyIsDevicePINPad(dump)) {
-                if (callback) { callback(nil, 0); }
+            NSString *output = [self executeADBCommandUnderlying:probe returnCode:&code];
+            int result = code == 0 ? ScrcpyPINPadProbeResult(output) : -1;
+            if (result != 0) {
+                if (callback) { callback(nil, result == 1 ? 0 : -1); }
                 return;
             }
             [NSThread sleepForTimeInterval:0.5];

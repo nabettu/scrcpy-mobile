@@ -27,23 +27,56 @@ static inline NSArray<NSString *> *ScrcpyPINOpenPadArguments(NSString *serial) {
     return @[@"-s", serial, @"shell", command];
 }
 
-// Dump the current UI. The old dump is removed first because uiautomator can
-// exit 0 without writing; /data/local/tmp works before the first unlock after a
-// reboot, when /sdcard is not available yet.
-static inline NSArray<NSString *> *ScrcpyPINPadProbeArguments(NSString *serial) {
-    if (!serial.length) { return nil; }
-    return @[@"-s", serial, @"shell",
-             @"f=/data/local/tmp/scrcpy-pin.xml; rm -f $f && uiautomator dump $f >/dev/null && cat $f; rm -f $f"];
-}
-
+// Dump the current UI and judge it on the device, printing only a fixed token:
+// adb-mobile feeds shell output to a printf format, so screen text (a lock-screen
+// notification containing "%n") must never come back. The old dump is removed
+// first because uiautomator can exit 0 without writing; /data/local/tmp works
+// before the first unlock after a reboot, when /sdcard is not available yet.
 // The SIM PIN/PUK screens have the same digit keys; typing the device PIN there
 // burns SIM attempts towards a PUK lock.
-static inline BOOL ScrcpyIsDevicePINPad(NSString *uiDump) {
-    if (!uiDump.length) { return NO; }
-    return [uiDump containsString:@"com.android.systemui:id/keyguard_pin_view\""] &&
-           [uiDump containsString:@"com.android.systemui:id/key0\""] &&
-           ![uiDump containsString:@"com.android.systemui:id/keyguard_sim_pin_view"] &&
-           ![uiDump containsString:@"com.android.systemui:id/keyguard_sim_puk_view"];
+static inline NSArray<NSString *> *ScrcpyPINPadProbeArguments(NSString *serial) {
+    if (!serial.length) { return nil; }
+    NSString *command = @"f=/data/local/tmp/scrcpy-pin.xml; rm -f $f && uiautomator dump $f >/dev/null && "
+        @"if grep -q 'com.android.systemui:id/keyguard_pin_view\"' $f && grep -q 'com.android.systemui:id/key0\"' $f && "
+        @"! grep -qE 'com.android.systemui:id/keyguard_sim_(pin|puk)_view' $f; "
+        @"then echo SCRCPY_PIN_PAD; else echo SCRCPY_NO_PIN_PAD; fi; rm -f $f";
+    return @[@"-s", serial, @"shell", command];
+}
+
+// 1: the device PIN keypad is on screen, 0: it is not, -1: the probe failed.
+static inline int ScrcpyPINPadProbeResult(NSString *output) {
+    NSString *token = [output stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    if ([token isEqualToString:@"SCRCPY_PIN_PAD"]) { return 1; }
+    if ([token isEqualToString:@"SCRCPY_NO_PIN_PAD"]) { return 0; }
+    return -1;
+}
+
+// Sessions where typed digits would not reach the keypad that was checked, or would
+// be logged: digits go as text, which raw key events and the UHID/AOA keyboards drop;
+// the keypad is checked on the main display only; verbose scrcpy logs every
+// injected text; no control or a camera source takes no input at all.
+static inline BOOL ScrcpyPINSessionSupported(NSArray<NSString *> *args) {
+    for (NSUInteger i = 0; i < args.count; i++) {
+        NSString *arg = args[i];
+        NSString *next = i + 1 < args.count ? args[i + 1] : @"";
+        NSString *value = nil;
+        for (NSString *option in @[@"--keyboard", @"--display-id", @"--verbosity", @"--video-source"]) {
+            if ([arg isEqualToString:option]) { value = next; }
+            else if ([arg hasPrefix:[option stringByAppendingString:@"="]]) { value = [arg substringFromIndex:option.length + 1]; }
+            if (!value) { continue; }
+            if ([option isEqualToString:@"--keyboard"] && ![value isEqualToString:@"sdk"]) { return NO; }
+            if ([option isEqualToString:@"--display-id"] && ![value isEqualToString:@"0"]) { return NO; }
+            if ([option isEqualToString:@"--verbosity"] && [value isEqualToString:@"verbose"]) { return NO; }
+            if ([option isEqualToString:@"--video-source"] && [value isEqualToString:@"camera"]) { return NO; }
+            value = nil;
+        }
+        if ([@[@"--raw-key-events", @"-K", @"--no-control", @"-n", @"-Vverbose"] containsObject:arg] ||
+            [arg isEqualToString:@"--new-display"] || [arg hasPrefix:@"--new-display="] ||
+            ([arg isEqualToString:@"-V"] && [next isEqualToString:@"verbose"])) {
+            return NO;
+        }
+    }
+    return YES;
 }
 
 // One static string per digit for SDL text events: SDL does not own or free

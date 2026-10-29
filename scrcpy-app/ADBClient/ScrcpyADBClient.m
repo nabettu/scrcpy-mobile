@@ -172,6 +172,9 @@ void ScrcpyTryResetVideo(void) {
 // Background timer to control bakcground activities
 @property (nonatomic, strong) NSTimer *backgroundTimer;
 @property (nonatomic, assign) BOOL pinSendInFlight;
+// Identifies the running mirroring session; nil when PIN entry is not supported
+// for it (see ScrcpyPINSessionSupported) or no session runs.
+@property (atomic, copy, nullable) NSString *pinSessionToken;
 @property (nonatomic, assign) NSTimeInterval lastBackgroundCheckTime;
 
 // The single in-flight background task. Tracked so that re-entering the
@@ -586,7 +589,9 @@ void ScrcpyTryResetVideo(void) {
     }
     
     ADBClient.shared.activeScrcpySerial = serial;
+    self.pinSessionToken = ScrcpyPINSessionSupported(startArgs) ? NSUUID.UUID.UUIDString : nil;
     scrcpy_main((int)startArgs.count, (char **)args);
+    self.pinSessionToken = nil;
     ADBClient.shared.activeScrcpySerial = nil;
     SDL_SetiOSEventPump(false);
     
@@ -600,6 +605,7 @@ void ScrcpyTryResetVideo(void) {
 }
 
 -(void)stopScrcpy {
+    self.pinSessionToken = nil;
     ADBClient.shared.activeScrcpySerial = nil;
     // Call SQL_Quit to send Quit Event
     SDL_Event event;
@@ -866,9 +872,18 @@ static const NSTimeInterval kBackgroundDurationAlways = -1;
 
 - (void)presentPINEntry:(NSNotification *)notification {
     NSString *serial = ADBClient.shared.activeScrcpySerial;
+    NSString *session = self.pinSessionToken;
     UIViewController *presenter = notification.object;
     if (!serial.length || self.pinSendInFlight ||
         ![presenter isKindOfClass:UIViewController.class] || presenter.presentedViewController) { return; }
+    if (!session.length) {
+        UIAlertController *unsupported = [UIAlertController alertControllerWithTitle:NSLocalizedString(@"Send PIN", nil)
+            message:NSLocalizedString(@"PIN entry not supported for this session", nil)
+            preferredStyle:UIAlertControllerStyleAlert];
+        [unsupported addAction:[UIAlertAction actionWithTitle:NSLocalizedString(@"OK", nil) style:UIAlertActionStyleDefault handler:nil]];
+        [presenter presentViewController:unsupported animated:YES completion:nil];
+        return;
+    }
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:NSLocalizedString(@"Send PIN", nil)
         message:NSLocalizedString(@"PIN entry explanation", nil)
         preferredStyle:UIAlertControllerStyleAlert];
@@ -903,9 +918,13 @@ static const NSTimeInterval kBackgroundDurationAlways = -1;
                     self.pinSendInFlight = NO;
                     // Only type once the device PIN keypad is confirmed, and never retry:
                     // a repeated wrong PIN runs into the device lockout.
-                    if (code == 0) { ScrcpySendPINDigits(pin); }
+                    // The session may have ended or been replaced while the keypad was checked.
+                    BOOL sameSession = [session isEqualToString:self.pinSessionToken] &&
+                                       [serial isEqualToString:ADBClient.shared.activeScrcpySerial];
+                    if (code == 0 && sameSession) { ScrcpySendPINDigits(pin); }
                     // Delivery does not mean Android accepted the PIN.
-                    status.text = NSLocalizedString(code == 0 ? @"PIN delivery complete" :
+                    status.text = NSLocalizedString(code == 0 && sameSession ? @"PIN delivery complete" :
+                                                    code == 0 ? @"PIN delivery failed" :
                                                     code == 1 ? @"PIN keypad not shown" : @"PIN delivery failed", nil);
                     UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification, status.text);
                     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
