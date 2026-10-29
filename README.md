@@ -58,13 +58,17 @@ Then just follow the tips on Android device to start pair.
 
 Android may hide its PIN keypad from the mirrored video. During an ADB session,
 open the floating menu, tap the keyboard icon, then tap **PIN** above the iOS
-keyboard. Enter your 4–16 digit PIN and tap **Send PIN**. The app sends numeric
-key events to the connected device and shows sending/delivery status. Delivery
-confirmation does not mean the PIN was accepted; check that the device unlocks.
+keyboard. Enter your 4–16 digit PIN and tap **Send PIN**. The app wakes the device,
+opens the PIN keypad over ADB, checks that the device PIN keypad (not a SIM PIN
+screen) is on screen, and only then types the digits through the mirroring session.
+If the keypad does not open, nothing is typed. Delivery confirmation does not mean
+the PIN was accepted; check that the device unlocks.
 
-The PIN is not saved, copied to the clipboard, or included in the app's ADB command
-log. This requires an already authorized ADB connection. It does not remove capture
-protection or support pattern/password locks.
+The PIN never goes through ADB: Android's adbd writes the command line of every
+`adb shell <command>` to logcat, so the digits travel as scrcpy text events over
+its control socket instead. The PIN is not saved or copied to the clipboard. This
+requires an already authorized ADB connection and a running mirroring session. It
+does not remove capture protection or support pattern/password locks.
 
 #### VNC Mode: 
 

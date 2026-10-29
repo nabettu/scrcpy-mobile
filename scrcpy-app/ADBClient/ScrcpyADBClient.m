@@ -55,6 +55,26 @@ void ScrcpySendKeycodeEvent(SDL_Scancode scancode, SDL_Keycode keycode, SDL_Keym
     }
 }
 
+// Types a PIN into the mirrored device through the scrcpy control socket, never ADB:
+// clears a half-typed PIN, then one text event per digit (scrcpy's default mixed
+// key mode sends digits as text), then Enter. The digit strings are static, so SDL
+// neither owns nor frees them and no copy of the PIN is left behind.
+static void ScrcpySendPINDigits(NSString *pin) {
+    for (int i = 0; i < 16; i++) {
+        ScrcpySendKeycodeEvent(SDL_SCANCODE_BACKSPACE, SDLK_BACKSPACE, SDL_KMOD_NONE);
+    }
+    SDL_Window *window = SDL_GetKeyboardFocus();
+    for (NSUInteger i = 0; i < pin.length; i++) {
+        SDL_Event event;
+        SDL_memset(&event, 0, sizeof(event));
+        event.type = SDL_EVENT_TEXT_INPUT;
+        event.text.windowID = window ? SDL_GetWindowID(window) : 0;
+        event.text.text = ScrcpyPINDigitText([pin characterAtIndex:i]);
+        if (event.text.text) { SDL_PushEvent(&event); }
+    }
+    ScrcpySendKeycodeEvent(SDL_SCANCODE_RETURN, SDLK_RETURN, SDL_KMOD_NONE);
+}
+
 // Rate-limiter state, file-scope so ScrcpyResetVideoBlockedFor() can report how
 // long a caller must wait. Only ever touched from the decode thread via
 // ScrcpyTryResetVideo() / the reporter below.
@@ -878,11 +898,15 @@ static const NSTimeInterval kBackgroundDurationAlways = -1;
                 [status.heightAnchor constraintGreaterThanOrEqualToConstant:64]
             ]];
             UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification, status.text);
-            [ADBClient.shared sendPIN:pin onDevice:serial callback:^(NSString *output, int code) {
+            [ADBClient.shared openPINPadOnDevice:serial callback:^(NSString *output, int code) {
                 dispatch_async(dispatch_get_main_queue(), ^{
                     self.pinSendInFlight = NO;
-                    // ADB success confirms delivery, not whether Android accepted the PIN.
-                    status.text = NSLocalizedString(code == 0 ? @"PIN delivery complete" : @"PIN delivery failed", nil);
+                    // Only type once the device PIN keypad is confirmed, and never retry:
+                    // a repeated wrong PIN runs into the device lockout.
+                    if (code == 0) { ScrcpySendPINDigits(pin); }
+                    // Delivery does not mean Android accepted the PIN.
+                    status.text = NSLocalizedString(code == 0 ? @"PIN delivery complete" :
+                                                    code == 1 ? @"PIN keypad not shown" : @"PIN delivery failed", nil);
                     UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification, status.text);
                     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
                         [status removeFromSuperview];

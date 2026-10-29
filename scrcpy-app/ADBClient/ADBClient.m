@@ -233,9 +233,10 @@ void adb_connect_status_updated(const char *serial, const char *status)
     });
 }
 
-- (void)sendPIN:(NSString *)pin onDevice:(NSString *)serial callback:(ADBClientCallback)callback {
-    NSArray *arguments = ScrcpyPINArguments(pin, serial);
-    if (!self.isADBLaunched || !arguments) {
+- (void)openPINPadOnDevice:(NSString *)serial callback:(ADBClientCallback)callback {
+    NSArray *open = ScrcpyPINOpenPadArguments(serial);
+    NSArray *probe = ScrcpyPINPadProbeArguments(serial);
+    if (!self.isADBLaunched || !open || !probe) {
         if (callback) { callback(nil, -1); }
         return;
     }
@@ -245,8 +246,21 @@ void adb_connect_status_updated(const char *serial, const char *status)
             return;
         }
         int code = -1;
-        [self executeADBCommandUnderlying:arguments returnCode:&code logCommand:NO];
-        if (callback) { callback(nil, code); }
+        [self executeADBCommandUnderlying:open returnCode:&code];
+        if (code != 0) {
+            if (callback) { callback(nil, -1); }
+            return;
+        }
+        // The keypad animates in; look a few times before giving up.
+        for (int attempt = 0; attempt < 4; attempt++) {
+            NSString *dump = [self executeADBCommandUnderlying:probe returnCode:&code logCommand:NO];
+            if (code == 0 && ScrcpyIsDevicePINPad(dump)) {
+                if (callback) { callback(nil, 0); }
+                return;
+            }
+            [NSThread sleepForTimeInterval:0.5];
+        }
+        if (callback) { callback(nil, 1); }
     });
 }
 
